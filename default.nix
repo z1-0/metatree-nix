@@ -21,7 +21,7 @@ let
   # parse/render error on [].
   ifNonEmpty = f: xs: if xs == [] then [] else f xs;
 
-  # `-L` follows symlinks.
+  # `-L` materializes symlinks, so the copy has none to write through.
   rewriteSrc = pkgs: src: pairs:
     pkgs.runCommand "metatree-rewrite-src" { } ''
       cp -Lr "${src}/." $out/

@@ -6,6 +6,7 @@
 #   - `_meta = null` still strips the binding and yields `meta = null`
 #   - nested `_meta` stays untouched
 #   - `withMeta` handles a hand-built srctree tree
+#   - symlinks escaping the loaded tree still resolve after rewriting
 #   - missing and non-directory paths handled
 #
 # Returns the failing tests (empty when everything passes); the test flake
@@ -39,6 +40,15 @@ let
 
   bare = lib.load pkgs ./fixtures/no-meta;
   bareOnly = lib.alg.find (n: n.name == "only") bare;
+
+  # Load a subdirectory of a store path, so links can reach its siblings.
+  symlinkFixture = builtins.path {
+    path = ./fixtures/symlink;
+    name = "symlink";
+  };
+  symlinkTree = lib.load pkgs (symlinkFixture + "/app");
+  escaping = lib.alg.find (n: n.name == "link") symlinkTree;
+  metaLink = lib.alg.find (n: n.name == "meta-link") symlinkTree;
 
   # Hand-built srctree tree so `withMeta` can be tested on its own.
   manual = {
@@ -94,6 +104,10 @@ in
   ++ (check "load: no-meta subtree loads one leaf" [ "only" ] (map (n: n.name) (lib.alg.leaves bare)))
   ++ (check "load: no-meta file has no meta attribute" false (bareOnly ? meta))
   ++ (check "load: no-meta file keeps its content" { value = 42; tag = "plain"; } bareOnly.content)
+  ++ (check "load: escaping symlink resolves after rewriting" { value = 42; } escaping.content)
+  ++ (check "load: escaping symlink keeps no meta" false (escaping ? meta))
+  ++ (check "load: escaping symlink with meta is rewritten" { value = "outside"; } metaLink.content)
+  ++ (check "load: escaping symlink meta is extracted" { origin = "outside"; } metaLink.meta)
   ++ (check "withMeta: enriches a hand-built tree" "dir" enriched.type)
   ++ (check "withMeta: keeps children in order" [ "server" "plain" ] (map (n: n.name) enriched.children))
   ++ (check "withMeta: extracts meta" { description = "web server"; version = 1; } enrichedServer.meta)
