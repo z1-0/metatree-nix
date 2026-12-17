@@ -2,12 +2,10 @@
 
 **Metadata lifted into the tree.**
 
-This library combines two others:
+Load a directory of Nix files as a tree. Each node carries its evaluated `content` and its AST-extracted `_meta`, and the evaluator never sees the metadata.
 
-- [nix-meta](https://github.com/z1-0/nix-meta): parses `.nix` files at the AST level, extracts the top-level `_meta` value, and strips it before evaluation.
-- [srctree-nix](https://github.com/z1-0/srctree-nix): loads a directory into a filesystem tree, evaluating each file lazily.
-
-Use `load` to turn a directory into a tree. Every file node carries its evaluated `content` plus the extracted `_meta` as `meta`. Files are re-imported from a copy with `_meta` removed, so the metadata never reaches the evaluator: the module can't see it, imports can't pick it up, and strict modules behave as they always do.
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue?style=flat-square)](LICENSE)
+[![Nix flake](https://img.shields.io/badge/nix-flake-5277c3?style=flat-square&logo=nixos&logoColor=white)](flake.nix)
 
 ## Quick start
 
@@ -84,20 +82,53 @@ in
 > [!TIP]
 > Files without `_meta` keep their content and gain no `meta` attribute. `load` returns `null` for a missing directory, so optional trees need no special handling.
 
+## How it works
+
+```mermaid
+flowchart LR
+    A[module files] --> B[parse AST]
+    B --> C[extract _meta]
+    B --> D[remove _meta]
+    D --> E[rewrite src copy]
+    E --> F[import stripped copy]
+    C --> G[node content + meta]
+    F --> G
+```
+
+`metatree-nix` combines two libraries:
+
+- [nix-meta](https://github.com/z1-0/nix-meta) parses `.nix` files at the AST level, extracts the top-level `_meta` value, and strips it before evaluation.
+- [srctree-nix](https://github.com/z1-0/srctree-nix) loads a directory into a filesystem tree, evaluating each file lazily.
+
+## Behavior
+
+Files are re-imported from a copy with `_meta` removed, so the metadata never reaches the evaluator. Imports between modules resolve against that copy too, so `_meta` can't leak through a sibling import.
+
+`let`-wrapped modules and function modules (`{ config, ... }: { ... }`) keep their shape and stay callable. Nested `_meta` attributes stay inside `content`; only the top-level binding is touched. `_meta = null` still strips the binding and yields `meta = null` on the node.
+
+The rewritten copy materializes symlinks (`cp -Lr`), so links that escape the tree still work. A tree with no `_meta` anywhere passes through unchanged and no derivation runs.
+
+> [!NOTE]
+> Extraction runs the parser/renderer utilities through Nix IFD (import-from-derivation). Expect a build step the first time a tree containing `_meta` is evaluated.
+
 ## API
 
-### load
+<details>
+<summary><b>load</b></summary>
 
 ```
 load :: pkgs -> src -> tree | null
 ```
 
-Load a directory as a `srctree`, read each file's `_meta` out of the AST, then strip it and evaluate, returning the enriched tree. Returns `null` when `src` doesn't exist.
+Load a directory as a `srctree`, read each file's `_meta` out of the AST, strip it, and evaluate. Returns `null` when `src` doesn't exist.
 
 - `pkgs`: package set for running the parser/renderer utilities.
 - `src`: source directory to load.
 
-### withMeta
+</details>
+
+<details>
+<summary><b>withMeta</b></summary>
 
 ```
 withMeta :: pkgs -> tree -> tree
@@ -107,3 +138,19 @@ Enrich an already loaded `srctree` tree with AST-extracted `_meta` attributes. U
 
 - `pkgs`: package set for running the parser/renderer utilities.
 - `tree`: srctree tree structure to enrich.
+
+</details>
+
+## Limits
+
+Not a module system: no visibility rules, no `__internal` convention, no override or config resolution. It only annotates a tree.
+
+`_meta` is extracted only from top-level attribute-set or `let` containers. `with`-wrapped values without a container and other shapes stay as written. A loaded root must be a directory; a file path throws.
+
+## Tests
+
+Tests cover meta extraction, stripping, cross-module imports, module shapes, symlinks and `toAttrs`, against real fixtures.
+
+```bash
+cd tests && nix flake check
+```
